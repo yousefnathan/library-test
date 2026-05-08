@@ -1,0 +1,84 @@
+﻿import logging
+from datetime import datetime, timedelta, timezone
+from jose import jwt
+from passlib.context import CryptContext
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from app.config import settings
+from app.models.user import User, RoleEnum
+
+# Setup structured logging
+logger = logging.getLogger(__name__)
+
+# Password hashing configuration
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
+def hash_password(password: str) -> str:
+    """Hashes a plain-text password using bcrypt."""
+    return pwd_context.hash(password)
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    """Verifies a plain-text password against a hashed one."""
+    try:
+        logger.debug("[AUTH] Verifying password against hash...")
+        return pwd_context.verify(plain_password, hashed_password)
+    except Exception as e:
+        logger.error(f"[AUTH ERROR] Password verification failed: {e}")
+        return False
+
+SECRET_KEY = settings.JWT_SECRET_KEY
+ALGORITHM = settings.JWT_ALGORITHM
+
+async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
+    result = await db.execute(select(User).where(User.email == email))
+    return result.scalars().first()
+
+async def register_user(db: AsyncSession, email: str, password: str, role: RoleEnum) -> User:
+    """Registers a new user and returns the persisted user."""
+    existing = await get_user_by_email(db, email)
+    if existing:
+        raise ValueError("Email already registered")
+
+    user = User(
+        email=email,
+        hashed_password=hash_password(password),
+        role=role,
+    )
+    db.add(user)
+    await db.commit()
+    await db.refresh(user)
+    logger.info(f"✅ [AUTH] Registered new user: {email} (role={role})")
+    return user
+
+
+def create_access_token(data: dict, role: str):
+    """Generates a robust JWT access token with error handling and role safety."""
+    try:
+        to_encode = data.copy()
+        role_str = role.value if hasattr(role, "value") else str(role)
+        to_encode.update({"role": role_str})
+        expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+        to_encode.update({"exp": expire})
+        encoded_jwt = jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+        logger.info(f"✅ [JWT SUCCESS] Token created for '{to_encode.get('sub')}' with role '{to_encode.get('role')}'")
+        return encoded_jwt
+    except Exception as e:
+        logger.error(f"❌ [JWT ERROR] Creation failed: {e}", exc_info=True)
+        raise
+
+async def authenticate_user(db: AsyncSession, email: str, password: str):
+    """Authenticates a user and returns the User object or False."""
+    logger.info(f"[AUTH] Attempting login for user: {email}")
+    try:
+        user = await get_user_by_email(db, email)
+        if not user:
+            logger.warning(f"❌ [AUTH FAILED] User '{email}' not found in database")
+            return False
+        if not verify_password(password, user.hashed_password):
+            logger.warning(f"❌ [AUTH FAILED] Incorrect password for '{email}'")
+            return False
+        logger.info(f"✅ [AUTH SUCCESS] User '{email}' authenticated (Role: {user.role})")
+        return user
+    except Exception as e:
+        logger.error(f"❌ [AUTH CRASH] Unexpected error in authenticate_user: {e}", exc_info=True)
+        return False
