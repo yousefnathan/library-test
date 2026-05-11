@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Library Management System</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #3b82f6;
+      --success: #22c55e;
+      --error: #ef4444;
+      --text: #f1f5f9;
+    }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      margin: 0;
+      padding: 20px;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      background: rgba(255, 255, 255, 0.03);
+      padding: 2rem;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 1.5rem;
+      margin-top: 1rem;
+    }
+
+    .card {
+      background: var(--card);
+      padding: 1.5rem;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .btn {
+      padding: 0.8rem 1.2rem;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+      transition: 0.2s;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: white;
+    }
+
+    .btn-success {
+      background: var(--success);
+      color: white;
+    }
+
+    .btn-danger {
+      background: var(--error);
+      color: white;
+    }
+
+    input {
+      width: 100%;
+      padding: 0.8rem;
+      margin-bottom: 1rem;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #020617;
+      color: white;
+      box-sizing: border-box;
+    }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 2rem;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .section-title {
+      color: var(--accent);
+      border-left: 4px solid var(--accent);
+      padding-left: 12px;
+      margin: 2rem 0 1rem;
+    }
+  </style>
+</head>
+
+<body>
+  <div class="container">
+    <!-- Auth Section -->
+    <div id="authSection">
+      <h1>📚 Library Portal</h1>
+      <input type="email" id="email" placeholder="Email Address" required>
+      <input type="password" id="password" placeholder="Password" required>
+      <input type="text" id="roleInput" placeholder="Role (admin/member) - For Registration Only">
+      <button class="btn btn-primary" onclick="handleAuth()">Login / Register</button>
+    </div>
+
+    <!-- Dashboard -->
+    <div id="dashboardSection" class="hidden">
+      <div class="header">
+        <div>
+          <h2 id="displayUser">Welcome</h2>
+          <small id="roleLabel" style="font-weight:bold; text-transform:uppercase;"></small>
+        </div>
+        <button class="btn btn-danger" onclick="logout()">Logout</button>
+      </div>
+
+      <!-- Admin Controls -->
+      <div id="adminControls" class="hidden">
+        <h3 class="section-title">Admin: Manage Books</h3>
+        <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:10px;">
+          <input type="text" id="newTitle" placeholder="Title">
+          <input type="text" id="newAuthor" placeholder="Author">
+          <input type="text" id="newIsbn" placeholder="ISBN">
+          <input type="number" id="newCopies" placeholder="Copies" value="1">
+        </div>
+        <button class="btn btn-primary" onclick="addBook()">Add Book</button>
+      </div>
+
+      <!-- Search by Book ID -->
+      <input type="text" id="searchInput" placeholder="Search by Book ID..."
+        onkeyup="if(event.key==='Enter') searchById()">
+
+      <h3 class="section-title">Available Books</h3>
+      <div id="booksGrid" class="grid"></div>
+
+      <!-- Member History -->
+      <div id="memberHistorySection" class="hidden">
+        <h3 class="section-title">My Borrow History</h3>
+        <div id="personalHistoryGrid" class="grid"></div>
+      </div>
+
+      <!-- Admin Full History -->
+      <div id="adminHistorySection" class="hidden">
+        <h3 class="section-title">All Borrow Records (System Wide)</h3>
+        <div id="globalHistoryGrid" class="grid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API_URL = "http://localhost:8000";
+    let token = localStorage.getItem("token");
+
+    function getPayload(t) {
+      try { return JSON.parse(atob(t.split('.')[1])); } catch (e) { return null; }
+    }
+
+    async function handleAuth() {
+      const email = document.getElementById('email').value.trim();
+      const password = document.getElementById('password').value.trim();
+      const role = document.getElementById('roleInput').value.trim().toLowerCase();
+
+      const isRegister = role !== "";
+      const endpoint = isRegister ? "/auth/register" : "/auth/login";
+      const payload = { email, password };
+      if (isRegister) payload.role = role;
+
+      try {
+        const res = await fetch(API_URL + endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.access_token) {
+          localStorage.setItem("token", data.access_token);
+          location.reload();
+        } else {
+          alert(data.detail || "Authentication failed");
+        }
+      } catch (e) { alert("Server error. Is backend running?"); }
+    }
+
+    async function loadBooks() {
+      const res = await fetch(`${API_URL}/books/`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const books = await res.json();
+      const grid = document.getElementById("booksGrid");
+      grid.innerHTML = "";
+
+      books.forEach(b => {
+        const user = getPayload(token);
+        const action = user.role === 'admin'
+          ? `<button class="btn btn-danger" onclick="deleteBook(${b.id})">Delete</button>
+             <button class="btn btn-primary" onclick="editBook(${b.id}, '${b.title}', '${b.author}', '${b.isbn || ''}', ${b.available_copies})">Edit</button>`
+          : `<button class="btn btn-success" onclick="borrowBook(${b.id})">Borrow</button>`;
+
+        grid.innerHTML += `
+          <div class="card">
+            <h4>${b.title}</h4>
+            <p><small>by ${b.author}</small></p>
+            <p>ISBN: ${b.isbn || 'N/A'}</p>
+            <p style="color:var(--success)">Available: ${b.available_copies}</p>
+            ${action}
+          </div>`;
+      });
+    }
+
+    async function searchById() {
+      const id = document.getElementById("searchInput").value.trim();
+      if (!id) return loadBooks();
+
+      const res = await fetch(`${API_URL}/books/${id}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        const book = await res.json();
+        const grid = document.getElementById("booksGrid");
+        grid.innerHTML = "";
+        const user = getPayload(token);
+        const action = user.role === 'admin'
+          ? `<button class="btn btn-danger" onclick="deleteBook(${book.id})">Delete</button>
+             <button class="btn btn-primary" onclick="editBook(${book.id}, '${book.title}', '${book.author}', '${book.isbn || ''}', ${book.available_copies})">Edit</button>`
+          : `<button class="btn btn-success" onclick="borrowBook(${book.id})">Borrow</button>`;
+
+        grid.innerHTML = `
+          <div class="card">
+            <h4>${book.title}</h4>
+            <p><small>by ${book.author}</small></p>
+            <p>ISBN: ${book.isbn || 'N/A'}</p>
+            <p style="color:var(--success)">Available: ${book.available_copies}</p>
+            ${action}
+          </div>`;
+      } else {
+        alert("Book not found");
+        loadBooks();
+      }
+    }
+
+    async function addBook() {
+      const payload = {
+        title: document.getElementById('newTitle').value,
+        author: document.getElementById('newAuthor').value,
+        isbn: document.getElementById('newIsbn').value,
+        available_copies: parseInt(document.getElementById('newCopies').value) || 1
+      };
+      const res = await fetch(`${API_URL}/books/`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload)
+      });
+      if (res.ok) {
+        alert("Book added successfully!");
+        loadBooks();
+      } else alert("Failed to add book");
+    }
+
+    // EDIT BOOK - Now prompts for ALL fields
+    async function editBook(id, currentTitle, currentAuthor, currentIsbn, currentCopies) {
+      const newTitle = prompt("New Title:", currentTitle);
+      if (newTitle === null) return;
+
+      const newAuthor = prompt("New Author:", currentAuthor);
+      if (newAuthor === null) return;
+
+      const newIsbn = prompt("New ISBN:", currentIsbn);
+      if (newIsbn === null) return;
+
+      const newCopies = prompt("New Available Copies:", currentCopies);
+      if (newCopies === null) return;
+
+      const payload = {
+        title: newTitle,
+        author: newAuthor,
+        isbn: newIsbn,
+        available_copies: parseInt(newCopies) || currentCopies
+      };
+
+      const res = await fetch(`${API_URL}/books/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+        body: JSON.stringify(payload)
+      });
+
+      if (res.ok) {
+        alert("Book updated successfully!");
+        loadBooks();
+      } else {
+        alert("Failed to update book");
+      }
+    }
+
+    async function borrowBook(bookId) {
+      const res = await fetch(`${API_URL}/borrows/${bookId}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (res.ok) {
+        alert("Book borrowed successfully!");
+        loadBooks();
+        loadPersonalHistory();
+      } else {
+        const err = await res.json();
+        alert(err.detail || "Cannot borrow this book");
+      }
+    }
+
+    async function returnBook(recordId) {
+      await fetch(`${API_URL}/borrows/return/${recordId}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      loadBooks();
+      loadPersonalHistory();
+    }
+
+    async function deleteBook(id) {
+      if (!confirm("Delete this book?")) return;
+      await fetch(`${API_URL}/books/${id}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      loadBooks();
+    }
+
+    async function loadPersonalHistory() {
+      const res = await fetch(`${API_URL}/borrows/my-history`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      const grid = document.getElementById("personalHistoryGrid");
+      grid.innerHTML = data.length ? "" : "<p>No borrowed books.</p>";
+      data.forEach(r => {
+        grid.innerHTML += `
+          <div class="card">
+            <p><strong>Book ID:</strong> ${r.book_id}</p>
+            <p><strong>Borrowed:</strong> ${new Date(r.borrow_date).toLocaleDateString()}</p>
+            ${!r.return_date ? `<button class="btn btn-primary" onclick="returnBook(${r.id})">Return Now</button>` : `<p style="color:var(--success)">Returned</p>`}
+          </div>`;
+      });
+    }
+
+    async function loadGlobalHistory() {
+      const res = await fetch(`${API_URL}/borrows/all`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      const data = await res.json();
+      const grid = document.getElementById("globalHistoryGrid");
+      grid.innerHTML = "";
+      data.forEach(r => {
+        grid.innerHTML += `<div class="card"><p>User ${r.user_id} borrowed Book ${r.book_id}</p></div>`;
+      });
+    }
+
+    function logout() {
+      localStorage.removeItem("token");
+      location.reload();
+    }
+
+    // Initialize
+    if (token) {
+      const user = getPayload(token);
+      if (user) {
+        document.getElementById("authSection").classList.add("hidden");
+        document.getElementById("dashboardSection").classList.remove("hidden");
+        document.getElementById("displayUser").textContent = `Welcome, ${user.sub}`;
+        document.getElementById("roleLabel").textContent = `ROLE: ${user.role.toUpperCase()}`;
+
+        if (user.role === 'admin') {
+          document.getElementById("adminControls").classList.remove("hidden");
+          document.getElementById("adminHistorySection").classList.remove("hidden");
+          loadGlobalHistory();
+        } else {
+          document.getElementById("memberHistorySection").classList.remove("hidden");
+          loadPersonalHistory();
+        }
+        loadBooks();
+      } else logout();
+    }
+  </script>
+</body>
+
+</html>
